@@ -73,6 +73,11 @@ pub struct Config {
     pub mic: Option<String>,
     /// Extra buffering kept in every speaker's queue to absorb timing jitter.
     pub safety_ms: f32,
+    /// On Start, make the virtual source device the Windows default output; on Stop/exit,
+    /// switch back. Only for loopback sources (e.g. "BT Surround Speakers").
+    pub auto_switch: bool,
+    /// Device to switch back to on Stop. None = whatever was default before Start.
+    pub normal_output: Option<String>,
 }
 
 impl Default for Config {
@@ -85,6 +90,8 @@ impl Default for Config {
             ],
             mic: None,
             safety_ms: 50.0,
+            auto_switch: true,
+            normal_output: None,
         }
     }
 }

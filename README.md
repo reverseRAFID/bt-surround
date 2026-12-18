@@ -7,6 +7,8 @@ like JBL Portable can do, but Windows can't.
 - **Auto-calibration** with your PC's microphone: both speakers sound at the same moment
 - Per-speaker **delay** and **volume**, with an **Identify** beep to tell them apart
 - **Clock-drift correction** keeps the speakers in sync for hours
+- **Automatic output switching**: Start makes the virtual device the Windows output; Stop (or
+  closing the app) switches back to your normal speakers
 - Single portable `.exe`, nothing to install
 
 Works with any Bluetooth (or wired/USB/HDMI) speakers. Developed with two JBL Flip 6.

@@ -6,6 +6,8 @@ mod config;
 mod devices;
 mod dsp;
 mod engine;
+#[cfg(windows)]
+mod winaudio;
 
 #[cfg(windows)]
 fn attach_parent_console() {
@@ -21,7 +23,7 @@ fn attach_parent_console() {
 
 fn main() -> eframe::Result<()> {
     #[cfg(windows)]
-    if std::env::args().any(|a| a == "--list" || a == "--selftest" || a == "--calibrate") {
+    if std::env::args().any(|a| a == "--list" || a == "--selftest" || a == "--calibrate" || a == "--default-output") {
         attach_parent_console();
     }
     if std::env::args().any(|a| a == "--list") {
@@ -30,6 +32,24 @@ fn main() -> eframe::Result<()> {
         d.inputs.iter().for_each(|n| println!("  {n}"));
         println!("Output devices:");
         d.outputs.iter().for_each(|n| println!("  {n}"));
+        return Ok(());
+    }
+
+    // Diagnostic: bt-surround --default-output            -> print the default playback devices
+    //             bt-surround --default-output "<name>"   -> make <name> the default
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--default-output") {
+        let result = match std::env::args().nth(2) {
+            Some(name) => winaudio::set_default_by_name(&name).map(|_| println!("default output -> {name}")),
+            None => winaudio::current_defaults().map(|d| {
+                let n = |e: &Option<winaudio::Endpoint>| e.as_ref().map(|e| e.name.clone()).unwrap_or_default();
+                println!("multimedia:     {}\ncommunications: {}", n(&d.multimedia), n(&d.communications));
+            }),
+        };
+        if let Err(e) = result {
+            eprintln!("{e:#}");
+            std::process::exit(1);
+        }
         return Ok(());
     }
 

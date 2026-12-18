@@ -14,6 +14,9 @@ pub struct App {
     engine: Option<Engine>,
     status: String,
     cal: Arc<Mutex<CalState>>,
+    /// Set while we have switched the Windows default output to the source device.
+    #[cfg(windows)]
+    switched: Option<crate::winaudio::Defaults>,
 }
 
 impl App {
@@ -21,7 +24,15 @@ impl App {
         let devices = DeviceLists::scan();
         let mut cfg = Config::load();
         devices.autodetect(&mut cfg);
-        App { cfg, devices, engine: None, status: String::new(), cal: Arc::new(Mutex::new(CalState::Idle)) }
+        App {
+            cfg,
+            devices,
+            engine: None,
+            status: String::new(),
+            cal: Arc::new(Mutex::new(CalState::Idle)),
+            #[cfg(windows)]
+            switched: None,
+        }
     }
 
     fn start(&mut self) {
@@ -30,6 +41,7 @@ impl App {
             Ok(e) => {
                 self.status = e.info.clone();
                 self.engine = Some(e);
+                self.switch_to_source();
             }
             Err(e) => self.status = format!("Could not start: {e:#}"),
         }
@@ -38,7 +50,75 @@ impl App {
     fn stop(&mut self) {
         self.engine = None;
         self.status = "Stopped".into();
+        self.restore_output();
     }
+
+    /// Make the (virtual) source device the Windows default output, remembering what it was.
+    #[cfg(windows)]
+    fn switch_to_source(&mut self) {
+        use crate::winaudio;
+        let Some(src) = self.cfg.source.clone() else { return };
+        if !self.cfg.auto_switch || !src.loopback || self.switched.is_some() {
+            return;
+        }
+        let mut before = match winaudio::current_defaults() {
+            Ok(d) => d,
+            Err(e) => {
+                self.status += &format!("\nCouldn't read the Windows output: {e:#}");
+                return;
+            }
+        };
+        // If Windows is already on the source (e.g. the app was killed last time), there is
+        // nothing meaningful to go back to: fall back to the first real playback device.
+        if before.multimedia.as_ref().is_some_and(|m| m.name == src.device) {
+            before.multimedia = self.fallback_output();
+        }
+        if before.communications.as_ref().is_some_and(|c| c.name == src.device) {
+            before.communications = before.multimedia.clone();
+        }
+        match winaudio::set_default_by_name(&src.device) {
+            Ok(()) => {
+                self.status += &format!("\nWindows output → {}", src.device);
+                self.switched = Some(before);
+            }
+            Err(e) => self.status += &format!("\nCouldn't switch the Windows output: {e:#}"),
+        }
+    }
+
+    /// A playback device to return to that isn't the source or one of our Bluetooth speakers.
+    #[cfg(windows)]
+    fn fallback_output(&self) -> Option<crate::winaudio::Endpoint> {
+        let outs = crate::winaudio::outputs().ok()?;
+        let is_ours = |n: &str| {
+            self.cfg.source.as_ref().is_some_and(|s| s.device == n)
+                || self.cfg.speakers.iter().any(|s| s.device.as_deref() == Some(n))
+        };
+        outs.into_iter().find(|e| !is_ours(&e.name))
+    }
+
+    /// Switch Windows back to the normal output (if we switched it).
+    #[cfg(windows)]
+    fn restore_output(&mut self) {
+        let Some(before) = self.switched.take() else { return };
+        let result = match &self.cfg.normal_output {
+            Some(name) => crate::winaudio::set_default_by_name(name),
+            None => crate::winaudio::restore(&before),
+        };
+        match result {
+            Ok(()) => {
+                let to = self.cfg.normal_output.clone().or(before.multimedia.map(|m| m.name));
+                if let Some(to) = to {
+                    self.status += &format!("\nWindows output → {to}");
+                }
+            }
+            Err(e) => self.status += &format!("\nCouldn't switch the Windows output back: {e:#}"),
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn switch_to_source(&mut self) {}
+    #[cfg(not(windows))]
+    fn restore_output(&mut self) {}
 
     fn restart_if_running(&mut self) {
         if self.engine.is_some() {
@@ -91,6 +171,14 @@ impl App {
             self.cfg.speakers[l].delay_ms = l_delay;
             self.cfg.speakers[r].delay_ms = r_delay;
         }
+    }
+}
+
+impl Drop for App {
+    /// Closing the window: stop routing and give Windows its normal output back.
+    fn drop(&mut self) {
+        self.engine = None;
+        self.restore_output();
     }
 }
 
@@ -160,6 +248,40 @@ impl eframe::App for App {
                         }
                     });
                 restart |= self.cfg.source != before_src;
+
+                let loopback = self.cfg.source.as_ref().is_some_and(|s| s.loopback);
+                ui.add_enabled_ui(loopback, |ui| {
+                    ui.checkbox(
+                        &mut self.cfg.auto_switch,
+                        "Switch Windows output automatically (to the source on Start, back on Stop)",
+                    );
+                    ui.add_enabled_ui(self.cfg.auto_switch, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Back to");
+                            let src = self.cfg.source.as_ref().map(|s| s.device.clone());
+                            let choices: Vec<String> =
+                                self.devices.outputs.iter().filter(|o| Some(*o) != src.as_ref()).cloned().collect();
+                            egui::ComboBox::from_id_salt("normal_output")
+                                .width(330.0)
+                                .selected_text(
+                                    self.cfg
+                                        .normal_output
+                                        .clone()
+                                        .unwrap_or_else(|| "whatever was playing before Start".into()),
+                                )
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.cfg.normal_output,
+                                        None,
+                                        "whatever was playing before Start",
+                                    );
+                                    for c in choices {
+                                        ui.selectable_value(&mut self.cfg.normal_output, Some(c.clone()), c);
+                                    }
+                                });
+                        });
+                    });
+                });
                 egui::CollapsingHeader::new("How does the source work?").show(ui, |ui| {
                     ui.label(
                         "Windows can't split one sound into different speakers, so apps play into a \
