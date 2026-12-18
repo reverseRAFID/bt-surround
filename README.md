@@ -21,6 +21,9 @@ stick) and run `bt-surround.exe`. Settings are saved next to the exe.
 1. Pair and connect **both** speakers in Windows Bluetooth settings. Each must appear as its own
    output device. (If you joined them with the JBL app's stereo/PartyBoost mode, undo that first.)
 2. Click the speaker icon in the Windows tray and select a **virtual sound device** as output:
+   - **BT Surround Speakers**: our own virtual audio driver (see [driver/](driver/NOTICE.md)).
+     The app selects it automatically. *For now it installs only in Windows test mode, until the
+     driver is Microsoft-signed.*
    - **Steam Streaming Speakers** (installed with Steam): in the app choose
      `Speakers (Steam Streaming Speakers) [loopback of output]` as the source, **or**
    - **VB-Cable** (free, [vb-audio.com](https://vb-audio.com/Cable/)): select `CABLE Input` in the
@@ -63,7 +66,8 @@ is the latency gap between the speakers, measured over 3 rounds (median).
 
 - 2.1 / 5.1 / 7.1 layouts (any output device can take a role)
 - Start with Windows, tray icon, auto-reconnect
-- Own virtual audio device so no Steam/VB-Cable is needed
+- ~~Own virtual audio device~~ done (test mode). Next: Microsoft attestation signing and a one-click installer
+- 5.1 / 7.1 channel layout on the virtual device
 
 ## Build from source
 
