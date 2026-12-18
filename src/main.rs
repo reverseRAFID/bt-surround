@@ -7,6 +7,8 @@ mod devices;
 mod dsp;
 mod engine;
 #[cfg(windows)]
+mod driver_setup;
+#[cfg(windows)]
 mod winaudio;
 
 #[cfg(windows)]
@@ -23,7 +25,7 @@ fn attach_parent_console() {
 
 fn main() -> eframe::Result<()> {
     #[cfg(windows)]
-    if std::env::args().any(|a| a == "--list" || a == "--selftest" || a == "--calibrate" || a == "--default-output") {
+    if std::env::args().any(|a| a == "--list" || a == "--selftest" || a == "--calibrate" || a == "--default-output" || a == "--install-driver" || a == "--uninstall-driver") {
         attach_parent_console();
     }
     if std::env::args().any(|a| a == "--list") {
@@ -33,6 +35,35 @@ fn main() -> eframe::Result<()> {
         println!("Output devices:");
         d.outputs.iter().for_each(|n| println!("  {n}"));
         return Ok(());
+    }
+
+    // Setup (used by the installer, needs admin):
+    //   bt-surround --install-driver "<path to BtSurroundVad.inf>"
+    //   bt-surround --uninstall-driver
+    #[cfg(windows)]
+    match std::env::args().nth(1).as_deref() {
+        Some("--install-driver") => {
+            let inf = std::env::args().nth(2).unwrap_or_else(|| "BtSurroundVad.inf".into());
+            match driver_setup::install(std::path::Path::new(&inf)) {
+                Ok(()) => println!("BT Surround driver installed"),
+                Err(e) => {
+                    eprintln!("driver install failed: {e:#}");
+                    std::process::exit(1);
+                }
+            }
+            return Ok(());
+        }
+        Some("--uninstall-driver") => {
+            match driver_setup::uninstall() {
+                Ok(log) => log.iter().for_each(|l| println!("{l}")),
+                Err(e) => {
+                    eprintln!("driver removal failed: {e:#}");
+                    std::process::exit(1);
+                }
+            }
+            return Ok(());
+        }
+        _ => {}
     }
 
     // Diagnostic: bt-surround --default-output            -> print the default playback devices

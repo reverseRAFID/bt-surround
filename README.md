@@ -15,8 +15,22 @@ Works with any Bluetooth (or wired/USB/HDMI) speakers. Developed with two JBL Fl
 
 ## Download
 
-Grab `bt-surround-portable.zip` from [Releases](../../releases), unzip it anywhere (even a USB
-stick) and run `bt-surround.exe`. Settings are saved next to the exe.
+From [Releases](../../releases):
+
+- **`bt-surround-setup-<version>.exe`**: installer with the app, Start-menu shortcut and (if Windows
+  test mode is on) the BT Surround Speakers virtual driver. Windows asks once to confirm the
+  driver because it is test-signed. Uninstall from *Settings → Apps*. The uninstaller removes the
+  app, settings, virtual device, driver package, service and test certificate, puts the Windows
+  output back, and offers to turn test mode off. (Windows itself keeps a hidden "not present"
+  record of every audio device ever removed; that protected record is left as-is.)
+- **`bt-surround-portable.zip`**: unzip anywhere (even a USB stick) and run `bt-surround.exe`.
+  Settings are saved next to the exe. No driver; use Steam Streaming Speakers or VB-Cable.
+
+### Enabling test mode (only for the virtual driver)
+
+Until the driver is Microsoft-signed, Windows loads it only in test mode. As administrator run
+`bcdedit /set testsigning on` and reboot (Secure Boot must be off). A "Test Mode" watermark
+appears; `bcdedit /set testsigning off` reverts it.
 
 ## Setup
 
@@ -78,7 +92,9 @@ Requires [Rust](https://rustup.rs) (stable, MSVC toolchain).
 ```
 cargo build --release          # target\release\bt-surround.exe
 cargo test
-powershell -File tools\package.ps1   # builds dist\bt-surround-portable.zip
+powershell -File tools\package.ps1          # dist\bt-surround-portable.zip
+powershell -File tools\build-installer.ps1  # dist\bt-surround-setup-<version>.exe (needs Inno Setup + WDK)
+powershell -File tools\check-leftovers.ps1  # audit a PC for anything BT Surround left behind
 ```
 
 Command-line diagnostics:
