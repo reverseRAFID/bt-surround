@@ -164,6 +164,8 @@ impl eframe::App for App {
                     ui.label(
                         "Windows can't split one sound into different speakers, so apps play into a \
                          virtual sound device and this app reads from it.\n\
+                         • BT Surround driver (recommended): select \"BT Surround Speakers\" in the Windows \
+                         tray; the app picks it automatically.\n\
                          • Steam Streaming Speakers: pick it here as \"[loopback of output]\" and set it as \
                          the Windows default output.\n\
                          • VB-Cable: pick \"CABLE Output [recording device]\" here and set \"CABLE Input\" \

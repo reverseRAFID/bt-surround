@@ -2,3 +2,9 @@
 /dist
 config.json
 *.f32
+/driver/packages
+/driver/out
+/driver/**/x64
+/driver/**/ARM64
+*.cer
+*.pfx

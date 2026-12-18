@@ -32,6 +32,14 @@ impl DeviceLists {
 
     /// Fill in sensible defaults on first launch.
     pub fn autodetect(&self, cfg: &mut Config) {
+        // Our own virtual device always wins; otherwise keep a working choice, or fall back.
+        if let Some(ours) = self.outputs.iter().find(|n| n.contains("BT Surround")) {
+            let ours = Source { device: ours.clone(), loopback: true };
+            let current_ok = cfg.source.as_ref().is_some_and(|s| s.device.contains("BT Surround"));
+            if !current_ok {
+                cfg.source = Some(ours);
+            }
+        }
         if cfg.source.is_none() {
             cfg.source = self
                 .inputs

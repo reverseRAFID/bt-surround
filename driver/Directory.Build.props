@@ -1,0 +1,15 @@
+<Project>
+  <!-- WDK + SDK from NuGet (restored into driver\packages by build.ps1). -->
+  <PropertyGroup>
+    <BtsWdkVersion>10.0.26100.6584</BtsWdkVersion>
+    <BtsPackages>$(MSBuildThisFileDirectory)packages\</BtsPackages>
+  </PropertyGroup>
+  <Import Project="$(BtsPackages)Microsoft.Windows.WDK.x64.$(BtsWdkVersion)\build\native\Microsoft.Windows.WDK.x64.props" Condition="Exists('$(BtsPackages)Microsoft.Windows.WDK.x64.$(BtsWdkVersion)\build\native\Microsoft.Windows.WDK.x64.props') and '$(Platform)' == 'x64'" />
+  <Import Project="$(BtsPackages)Microsoft.Windows.SDK.CPP.x64.$(BtsWdkVersion)\build\native\Microsoft.Windows.SDK.cpp.x64.props" Condition="Exists('$(BtsPackages)Microsoft.Windows.SDK.CPP.x64.$(BtsWdkVersion)\build\native\Microsoft.Windows.SDK.cpp.x64.props') and '$(Platform)' == 'x64'" />
+  <Import Project="$(BtsPackages)Microsoft.Windows.SDK.CPP.$(BtsWdkVersion)\build\native\Microsoft.Windows.SDK.cpp.props" Condition="Exists('$(BtsPackages)Microsoft.Windows.SDK.CPP.$(BtsWdkVersion)\build\native\Microsoft.Windows.SDK.cpp.props')" />
+  <!-- The NuGet props leave these without the trailing slash / version folder the WDK targets expect. -->
+  <PropertyGroup Condition="'$(Platform)' == 'x64'">
+    <WDKContentRoot>$(BtsPackages)Microsoft.Windows.WDK.x64.$(BtsWdkVersion)\c\</WDKContentRoot>
+    <WDKBinRoot>$(BtsPackages)Microsoft.Windows.WDK.x64.$(BtsWdkVersion)\c\bin\10.0.26100.0</WDKBinRoot>
+  </PropertyGroup>
+</Project>
