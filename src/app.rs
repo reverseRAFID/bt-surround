@@ -1,0 +1,308 @@
+use crate::calibrate::{self, CalState};
+use crate::config::{Config, Role, Source};
+use crate::devices::DeviceLists;
+use crate::dsp::beep;
+use crate::engine::Engine;
+use eframe::egui;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub struct App {
+    cfg: Config,
+    devices: DeviceLists,
+    engine: Option<Engine>,
+    status: String,
+    cal: Arc<Mutex<CalState>>,
+}
+
+impl App {
+    pub fn new() -> App {
+        let devices = DeviceLists::scan();
+        let mut cfg = Config::load();
+        devices.autodetect(&mut cfg);
+        App { cfg, devices, engine: None, status: String::new(), cal: Arc::new(Mutex::new(CalState::Idle)) }
+    }
+
+    fn start(&mut self) {
+        self.engine = None; // release devices before reopening
+        match Engine::start(&self.cfg) {
+            Ok(e) => {
+                self.status = e.info.clone();
+                self.engine = Some(e);
+            }
+            Err(e) => self.status = format!("Could not start: {e:#}"),
+        }
+    }
+
+    fn stop(&mut self) {
+        self.engine = None;
+        self.status = "Stopped".into();
+    }
+
+    fn restart_if_running(&mut self) {
+        if self.engine.is_some() {
+            self.start();
+        }
+    }
+
+    fn role_index(&self, role: Role) -> Option<usize> {
+        let mut it = self.cfg.speakers.iter().enumerate().filter(|(_, s)| s.role == role && s.device.is_some());
+        let first = it.next().map(|(i, _)| i);
+        if it.next().is_some() {
+            None // ambiguous
+        } else {
+            first
+        }
+    }
+
+    fn identify(&self, idx: usize) {
+        let Some(engine) = &self.engine else { return };
+        let rate = engine.shared.src_rate;
+        let b = beep(rate, 0.6, 880.0, 0.5);
+        let silent = vec![0.0; b.len()];
+        let (l, r) = match self.cfg.speakers[idx].role {
+            Role::Left => (b, silent),
+            Role::Right => (silent, b),
+            Role::Mono => (b.clone(), b),
+        };
+        engine.inject(l, r);
+    }
+
+    fn start_calibration(&mut self) {
+        let Some(engine) = &self.engine else { return };
+        let (Some(l), Some(r)) = (self.role_index(Role::Left), self.role_index(Role::Right)) else {
+            *self.cal.lock().unwrap() =
+                CalState::Done(Err("Calibration needs exactly one Left and one Right speaker".into()));
+            return;
+        };
+        let shared = engine.shared.clone();
+        let mic = self.cfg.mic.clone();
+        let state = self.cal.clone();
+        *state.lock().unwrap() = CalState::Running("Starting…".into());
+        std::thread::spawn(move || {
+            let res = calibrate::run(shared, mic, l, r, state.clone()).map_err(|e| format!("{e:#}"));
+            *state.lock().unwrap() = CalState::Done(res);
+        });
+    }
+
+    fn apply_calibration(&mut self, l_delay: f32, r_delay: f32) {
+        if let (Some(l), Some(r)) = (self.role_index(Role::Left), self.role_index(Role::Right)) {
+            self.cfg.speakers[l].delay_ms = l_delay;
+            self.cfg.speakers[r].delay_ms = r_delay;
+        }
+    }
+}
+
+fn device_combo(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &mut Option<String>, options: &[String]) -> bool {
+    let before = value.clone();
+    egui::ComboBox::from_id_salt(id)
+        .width(360.0)
+        .selected_text(value.clone().unwrap_or_else(|| "— none —".into()))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(value, None, "— none —");
+            for o in options {
+                ui.selectable_value(value, Some(o.clone()), o);
+            }
+        });
+    *value != before
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        root.ctx().request_repaint_after(Duration::from_millis(150));
+        let before = self.cfg.clone();
+        let mut restart = false;
+
+        // Apply a finished calibration exactly once.
+        let finished = match &mut *self.cal.lock().unwrap() {
+            CalState::Done(Ok(r)) if !r.applied => {
+                r.applied = true;
+                Some(r.clone())
+            }
+            _ => None,
+        };
+        if let Some(r) = finished {
+            self.apply_calibration(r.left_delay_ms, r.right_delay_ms);
+        }
+
+        egui::CentralPanel::default().show(root, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("BT Surround — Stereo");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.engine.is_some() {
+                            if ui.button("⏹ Stop").clicked() {
+                                self.stop();
+                            }
+                        } else if ui.button("▶ Start").clicked() {
+                            self.start();
+                        }
+                    });
+                });
+                if let Some(err) = self.engine.as_ref().and_then(|e| e.error()) {
+                    ui.colored_label(egui::Color32::LIGHT_RED, format!("{err} — press Stop, then Start"));
+                }
+                ui.label(egui::RichText::new(&self.status).small().weak());
+                ui.separator();
+
+                // ---- 1. Source --------------------------------------------------------------
+                ui.strong("1. Audio source");
+                let sources = self.devices.sources();
+                let before_src = self.cfg.source.clone();
+                egui::ComboBox::from_id_salt("source")
+                    .width(460.0)
+                    .selected_text(self.cfg.source.as_ref().map(Source::label).unwrap_or_else(|| "— choose —".into()))
+                    .show_ui(ui, |ui| {
+                        for s in sources {
+                            let label = s.label();
+                            ui.selectable_value(&mut self.cfg.source, Some(s), label);
+                        }
+                    });
+                restart |= self.cfg.source != before_src;
+                egui::CollapsingHeader::new("How does the source work?").show(ui, |ui| {
+                    ui.label(
+                        "Windows can't split one sound into different speakers, so apps play into a \
+                         virtual sound device and this app reads from it.\n\
+                         • Steam Streaming Speakers: pick it here as \"[loopback of output]\" and set it as \
+                         the Windows default output.\n\
+                         • VB-Cable: pick \"CABLE Output [recording device]\" here and set \"CABLE Input\" \
+                         as the Windows default output.\n\
+                         Don't make a Bluetooth speaker the Windows default — the app sends sound to them.",
+                    );
+                    if ui.button("Open Windows sound settings").clicked() {
+                        let _ = std::process::Command::new("explorer.exe").arg("ms-settings:sound").spawn();
+                    }
+                });
+                if ui.button("⟳ Rescan devices").clicked() {
+                    self.devices = DeviceLists::scan();
+                }
+                ui.separator();
+
+                // ---- 2. Speakers ------------------------------------------------------------
+                ui.horizontal(|ui| {
+                    ui.strong("2. Speakers");
+                    if ui.button("⇄ Swap left/right").clicked() {
+                        for s in &mut self.cfg.speakers {
+                            s.role = match s.role {
+                                Role::Left => Role::Right,
+                                Role::Right => Role::Left,
+                                Role::Mono => Role::Mono,
+                            };
+                        }
+                    }
+                });
+                let outputs = self.devices.outputs.clone();
+                for i in 0..self.cfg.speakers.len() {
+                    ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Speaker {}", (b'A' + i as u8) as char));
+                            restart |= device_combo(ui, ("spk", i), &mut self.cfg.speakers[i].device, &outputs);
+                        });
+                        let sp = &mut self.cfg.speakers[i];
+                        ui.horizontal(|ui| {
+                            ui.label("Role");
+                            for r in Role::ALL {
+                                ui.selectable_value(&mut sp.role, r, r.label());
+                            }
+                        });
+                        ui.add(egui::Slider::new(&mut sp.volume, 0.0..=1.5).text("volume"));
+                        ui.add(egui::Slider::new(&mut sp.delay_ms, 0.0..=1000.0).step_by(1.0).suffix(" ms").text("delay"));
+                        let mut identify = false;
+                        ui.horizontal(|ui| {
+                            identify = ui.add_enabled(self.engine.is_some(), egui::Button::new("🔊 Identify")).clicked();
+                            if let Some(e) = &self.engine {
+                                let s = &e.shared.speakers[i];
+                                if s.active.load(Relaxed) {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "buffer {:.0} ms · clock trim {:+.0} ppm · underruns {}",
+                                            s.fill_ms.load(),
+                                            s.drift_ppm.load(),
+                                            s.underruns.load(Relaxed)
+                                        ))
+                                        .small()
+                                        .weak(),
+                                    );
+                                }
+                            }
+                        });
+                        if identify {
+                            self.identify(i);
+                        }
+                    });
+                }
+                if self.cfg.speakers.iter().filter_map(|s| s.device.as_ref()).any(|d| {
+                    self.cfg.source.as_ref().is_some_and(|s| s.loopback && &s.device == d)
+                }) {
+                    ui.colored_label(egui::Color32::YELLOW, "A speaker is also the source — that would loop.");
+                }
+                ui.separator();
+
+                // ---- 3. Calibration ---------------------------------------------------------
+                ui.strong("3. Auto-calibrate sync");
+                ui.label(
+                    "Put your PC's mic at the listening spot, between both speakers. Each speaker plays \
+                     a short chirp and the app sets the delays so both sound at the same moment.",
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Mic");
+                    let inputs = self.devices.inputs.clone();
+                    device_combo(ui, "mic", &mut self.cfg.mic, &inputs);
+                });
+                let cal = self.cal.lock().unwrap().clone();
+                let running = matches!(cal, CalState::Running(_));
+                if ui
+                    .add_enabled(self.engine.is_some() && !running, egui::Button::new("🎯 Calibrate"))
+                    .on_disabled_hover_text("Start the router first")
+                    .clicked()
+                {
+                    self.start_calibration();
+                }
+                match cal {
+                    CalState::Idle => {}
+                    CalState::Running(s) => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(s);
+                        });
+                    }
+                    CalState::Done(Ok(r)) => {
+                        ui.colored_label(
+                            egui::Color32::LIGHT_GREEN,
+                            format!(
+                                "Done. Right speaker was {:+.1} ms vs left (spread between rounds {:.1} ms, \
+                                 signal strength {:.0}×). Delays set to L {:.0} ms / R {:.0} ms. \
+                                 Run again to verify — it should read ≈ 0.",
+                                r.right_late_ms, r.spread_ms, r.confidence, r.left_delay_ms, r.right_delay_ms
+                            ),
+                        );
+                    }
+                    CalState::Done(Err(e)) => {
+                        ui.colored_label(egui::Color32::LIGHT_RED, e);
+                    }
+                }
+                ui.separator();
+
+                egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
+                    ui.add(
+                        egui::Slider::new(&mut self.cfg.safety_ms, 20.0..=300.0)
+                            .suffix(" ms")
+                            .text("safety buffer"),
+                    )
+                    .on_hover_text("Raise if you hear crackles / underruns keep increasing.");
+                });
+            });
+        });
+
+        if restart {
+            self.restart_if_running();
+        }
+        if self.cfg != before {
+            if let Some(e) = &self.engine {
+                e.apply_live(&self.cfg);
+            }
+            self.cfg.save();
+        }
+    }
+}
