@@ -1,4 +1,4 @@
-; BT Surround installer (Inno Setup 6.3+ / 7)
+﻿; BT Surround installer (Inno Setup 6.3+ / 7)
 ; Build with: powershell -File tools\build-installer.ps1
 
 #define AppName "BT Surround"
@@ -32,6 +32,7 @@ UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 CloseApplications=force
 SetupLogging=yes
+UsedUserAreasWarning=no
 
 [Types]
 Name: "full"; Description: "App and virtual audio driver"
